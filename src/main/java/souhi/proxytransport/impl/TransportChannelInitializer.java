@@ -1,4 +1,4 @@
-package org.nethergames.proxytransport.impl;
+package souhi.proxytransport.impl;
 
 import dev.waterdog.waterdogpe.network.NetworkMetrics;
 import dev.waterdog.waterdogpe.network.connection.client.ClientConnection;
@@ -9,34 +9,44 @@ import dev.waterdog.waterdogpe.network.connection.codec.compression.CompressionT
 import dev.waterdog.waterdogpe.network.connection.codec.packet.BedrockPacketCodec;
 import dev.waterdog.waterdogpe.network.serverinfo.ServerInfo;
 import dev.waterdog.waterdogpe.player.ProxiedPlayer;
-import io.netty.channel.*;
+import io.netty.channel.Channel;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.ChannelInitializer;
 import io.netty.handler.codec.LengthFieldBasedFrameDecoder;
 import io.netty.handler.codec.LengthFieldPrepender;
 import io.netty.util.concurrent.Promise;
 import lombok.RequiredArgsConstructor;
-import org.cloudburstmc.netty.channel.raknet.RakChannel;
-import org.cloudburstmc.netty.channel.raknet.config.RakChannelMetrics;
-import org.cloudburstmc.netty.channel.raknet.config.RakChannelOption;
 import org.cloudburstmc.protocol.bedrock.PacketDirection;
 import org.cloudburstmc.protocol.bedrock.netty.codec.compression.CompressionCodec;
-import org.nethergames.proxytransport.compression.FrameIdCodec;
-import org.nethergames.proxytransport.compression.ProxyTransportCompressionCodec;
-import org.nethergames.proxytransport.integration.CustomClientEventHandler;
+import souhi.proxytransport.codec.ProxyFrameCodec;
+import souhi.proxytransport.codec.ProxyPacketCodec;
+import souhi.proxytransport.compression.ProxyTransportCompressionCodec;
+import souhi.proxytransport.config.TransportConfig;
+import souhi.proxytransport.integration.CustomClientEventHandler;
 
 import static dev.waterdog.waterdogpe.network.connection.codec.initializer.ProxiedSessionInitializer.*;
 
 public class TransportChannelInitializer extends ChannelInitializer<Channel> {
+    private static final String FRAME_DECODER = "frame-decoder";
+    private static final String FRAME_ENCODER = "frame-encoder";
+    public static final int MAX_FRAME_LENGTH = 16 * 1024 * 1024; // 16 MiB safety cap
 
     private final ProxiedPlayer player;
     private final ServerInfo serverInfo;
     private final Promise<ClientConnection> promise;
-    private static final String FRAME_DECODER = "frame-decoder";
-    private static final String FRAME_ENCODER = "frame-encoder";
+    private final TransportConfig config;
 
-    public TransportChannelInitializer(ProxiedPlayer player, ServerInfo serverInfo, Promise<ClientConnection> promise) {
+    public TransportChannelInitializer(
+            ProxiedPlayer player,
+            ServerInfo serverInfo,
+            Promise<ClientConnection> promise,
+            TransportConfig config
+    ) {
         this.player = player;
         this.serverInfo = serverInfo;
         this.promise = promise;
+        this.config = config;
     }
 
     @Override
@@ -51,26 +61,25 @@ public class TransportChannelInitializer extends ChannelInitializer<Channel> {
             channel.attr(NetworkMetrics.ATTRIBUTE).set(metrics);
         }
 
-        if (metrics instanceof RakChannelMetrics rakMetrics && channel instanceof RakChannel) {
-            channel.config().setOption(RakChannelOption.RAK_METRICS, rakMetrics);
-        }
+        TransportClientConnection connection = this.createConnection(channel);
 
         channel.pipeline()
-                .addLast(FRAME_DECODER, new LengthFieldBasedFrameDecoder(Integer.MAX_VALUE, 0, 4, 0, 4))
-                .addLast(FRAME_ENCODER, new LengthFieldPrepender(4));
-
-        channel.pipeline()
-                .addLast(FrameIdCodec.NAME, new FrameIdCodec())
-                .addLast(CompressionCodec.NAME, new ProxyTransportCompressionCodec(getCompressionStrategy(compression, rakVersion, true), false))
+                .addLast(FRAME_DECODER, new LengthFieldBasedFrameDecoder(MAX_FRAME_LENGTH, 0, 4, 0, 4))
+                .addLast(FRAME_ENCODER, new LengthFieldPrepender(4))
+                .addLast(ProxyPacketCodec.NAME, new ProxyPacketCodec())
+                .addLast(ProxyFrameCodec.NAME, new ProxyFrameCodec(this.config, this.player, connection))
+                .addLast(CompressionCodec.NAME, new ProxyTransportCompressionCodec(
+                        getCompressionStrategy(compression, rakVersion, true),
+                        false,
+                        this.config.isUseZstd(),
+                        this.config.getZstdLevel()
+                ))
                 .addLast(BedrockBatchDecoder.NAME, BATCH_DECODER)
                 .addLast(BedrockBatchEncoder.NAME, new BedrockBatchEncoder())
                 .addLast(BedrockPacketCodec.NAME, getPacketCodec(rakVersion))
                 .addLast(ClientPacketQueue.NAME, new ClientPacketQueue());
 
-        ClientConnection connection = this.createConnection(channel);
-        if (connection instanceof ChannelHandler handler) { // For reference: This will take care of the packets received being handled.
-            channel.pipeline().addLast(ClientConnection.NAME, handler);
-        }
+        channel.pipeline().addLast(ClientConnection.NAME, connection);
 
         if (connection.getPacketDirection() != PacketDirection.SERVER_BOUND) {
             throw new IllegalStateException("Client connection must have a server-bound packet direction");
@@ -78,15 +87,15 @@ public class TransportChannelInitializer extends ChannelInitializer<Channel> {
 
         channel.pipeline()
                 .addLast(CustomClientEventHandler.NAME, new CustomClientEventHandler(this.player, connection))
-                .addLast(new TransportChannelInitializer.ChannelActiveHandler(connection, this.promise));
+                .addLast(new ChannelActiveHandler(connection, this.promise));
     }
 
-    protected ClientConnection createConnection(Channel channel) {
-        return new TransportClientConnection(player, serverInfo, channel);
+    protected TransportClientConnection createConnection(Channel channel) {
+        return new TransportClientConnection(this.player, this.serverInfo, channel, this.config);
     }
 
     @RequiredArgsConstructor
-    private static class ChannelActiveHandler extends ChannelInboundHandlerAdapter {
+    private static final class ChannelActiveHandler extends ChannelInboundHandlerAdapter {
         private final ClientConnection connection;
         private final Promise<ClientConnection> promise;
 

@@ -1,39 +1,33 @@
-# Proxy Transport
+# SouhiTransport-WDPE
 
-Proxy Transport is a TCP & QUIC transport protocol implementation to replace the inefficient RakNet protocol implementation
-between proxies and downstream servers.
+Extension de transport TCP haute performance pour **WaterdogPE 2.x** conçue pour fonctionner avec **SouhiTransport-PM** (PocketMine-MP 5).
 
-## Format
+## Fonctionnalités
 
-Packet frames have the following format:
+- **Authentification TCP (`HandshakePacket`)** : Génère automatiquement une clé secrète 256 bits (`secret-key`) au premier démarrage dans `plugins/proxytransport/config.yml` et authentifie chaque session TCP auprès des serveurs PMMP.
+- **Transmission IP/Port réel (`LoginPacket`)** : Transmet l'adresse IP et le port réels du joueur dès l'ouverture de la socket TCP.
+- **Compression rapide (`ForwardPacket`)** : Supporte `Zstd` (`0xFE`), `Zlib` (`0x00`) et `None` (`0xFF`), avec conversion automatique si le client Bedrock amont utilise `Snappy`.
+- **Synchronisation native de latence (`PingPacket` / `PongPacket`)** : Répond aux pings périodiques de PMMP en renvoyant le timestamp exact et la latence `Joueur <-> Proxy` (`upstreamLatency`) afin d'alimenter `LatencyData` et `NetworkSession::getPing()`.
+- **Faible latence** : Active `TCP_NODELAY` sur toutes les connexions TCP aval.
 
-- frameLength: int
-- buffer: ByteBuf (the packets are formatted in the MCPE batch packet format with compression type byte in front of it)
+## Configuration
 
-## Compression
+1. Placez `target/ProxyTransport.jar` dans `plugins/` sur WaterdogPE et démarrez le proxy une première fois.
+2. Récupérez la valeur `secret-key` générée automatiquement dans `plugins/proxytransport/config.yml` et copiez-la dans `plugin_data/ProxyTransport/config.yml` sur vos serveurs PocketMine-MP.
+3. Dans le `config.yml` principal de WaterdogPE, déclarez vos serveurs aval avec `type: tcp` :
 
-ProxyTransport leverages different compression algorithms to improve bandwidth usage and CPU Usage.
-Three compression algorithms are supported: Zlib, Snappy, and Zstd.
+```yaml
+servers:
+  lobby:
+    address: 127.0.0.1:19132
+    public_address: play.example.com:19132
+    type: tcp
+```
 
-The compression byte has been extended with type `254` to support ZSTD as compression algorithm.
+## Compilation
 
-#### General rule
-Packets are bi-directional. A packet can be sent from the client (or proxy) to the downstream server (Serverbound) or from the downstream server to the client (Clientbound).
+```bash
+./mvnw clean test package
+```
 
-Since the 1.19.30 update, the client can use both the Zlib and the Snappy compression, the proxy can dictate which one to use.
-For clients < 1.19.30, zlib is the only option.
-
-The following rules apply:
-
-- Serverbound:
-  - **Unrewritten** packet batches are unchanged. They use the compression that the proxy dictated to the client and may be recompressed if the compressions differ.
-  - **Rewritten** packet batches are re-compressed using Zstd.
-- Clientbound:
-  - Packets have to be sent in the compression of the client from the downstream server, otherwise every packet batch will have to be recompressed.
-    That is possible, however not desired since it will cause notable overhead.
-
-The proxy receives and matches the NetworkSettingsPacket from the Downstream server to decide whether recompression is necessary.
-
-For every session two values are maintained: the clientNativeCompressionAlgo and the serverNativeCompressionAlgo.
-
-The clientNative algorithm is the algorithm that the client uses to send packets to the server. The server native algorithm is what the server uses to send to the client.
+Le JAR prêt à l'emploi est généré dans `target/ProxyTransport.jar`.

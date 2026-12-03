@@ -1,4 +1,4 @@
-package org.nethergames.proxytransport.integration;
+package souhi.proxytransport.integration;
 
 import dev.waterdog.waterdogpe.network.connection.client.ClientConnection;
 import dev.waterdog.waterdogpe.network.connection.handler.ReconnectReason;
@@ -19,21 +19,29 @@ public class CustomClientEventHandler extends ChannelInboundHandlerAdapter {
     }
 
     @Override
-    public void channelInactive(ChannelHandlerContext ctx) throws Exception {
+    public void channelInactive(ChannelHandlerContext ctx) {
         this.player.onDownstreamDisconnected(this.connection);
     }
 
     @Override
-    public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) throws Exception {
+    public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
         if (!ctx.channel().isActive()) {
             return;
         }
 
-        this.player.getLogger().warning("[" + connection.getSocketAddress() + "|" + this.player.getName() + "] - exception caught", cause);
+        String errorMsg = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+        this.player.getLogger().warning(
+                "[" + this.connection.getSocketAddress() + "|" + this.player.getName() + "] - exception caught",
+                cause
+        );
         this.connection.disconnect();
 
-        TranslationContainer msg = new TranslationContainer("waterdog.downstream.down", this.connection.getServerInfo().getServerName(), cause.getMessage());
-        if (this.player.sendToFallback(this.connection.getServerInfo(), ReconnectReason.EXCEPTION, cause.getMessage())) {
+        TranslationContainer msg = new TranslationContainer(
+                "waterdog.downstream.down",
+                this.connection.getServerInfo().getServerName(),
+                errorMsg
+        );
+        if (this.player.sendToFallback(this.connection.getServerInfo(), ReconnectReason.EXCEPTION, errorMsg)) {
             this.player.sendMessage(msg);
         } else {
             this.player.disconnect(msg);

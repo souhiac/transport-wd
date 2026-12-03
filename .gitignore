@@ -1,5 +1,6 @@
-./target
-./target/*
-./.idea
-.idea/*
 target/
+logs/
+.idea/
+*.iml
+.DS_Store
+dependency-reduced-pom.xml

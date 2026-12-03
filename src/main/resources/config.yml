@@ -1,0 +1,16 @@
+# Secret key shared between this WaterdogPE proxy and downstream PMMP servers to authenticate HandshakePacket.
+# Leave empty or "change-me" to automatically generate and save a secure 256-bit key on first startup.
+secret-key: ""
+
+# Enable Zstandard (0xFE) compression for Proxy -> Server batches (requires ext-zstd on PHP/PMMP).
+# Set to false to use Zlib (0x00) instead.
+use-zstd: true
+
+# Zstandard compression level (-1 = Zstd default fast level).
+zstd-level: -1
+
+# TCP connection timeout in milliseconds when connecting to a downstream PMMP server.
+connect-timeout-ms: 5000
+
+# Maximum upstream game packets per second per player before disconnecting (0 to disable).
+max-upstream-packets: 750

@@ -1,4 +1,4 @@
 name: ProxyTransport
-author: "NetherGamesMC - Tobias Grether"
-version: ${project.version}
-main: org.nethergames.proxytransport.ProxyTransport
+author: "Zwuiix-cmd, SenseiTarzan"
+version: "${project.version}"
+main: souhi.proxytransport.ProxyTransport
