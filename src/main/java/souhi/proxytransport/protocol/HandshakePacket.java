@@ -1,39 +1,78 @@
 package souhi.proxytransport.protocol;
 
 import io.netty.buffer.ByteBuf;
-import lombok.AllArgsConstructor;
-import lombok.Data;
-import lombok.NoArgsConstructor;
-import org.cloudburstmc.protocol.common.util.VarInts;
+import io.netty.channel.ChannelHandlerContext;
+import java.util.List;
+import souhi.proxytransport.handler.PacketHandlerInterface;
 
-import java.nio.charset.StandardCharsets;
-
-@Data
-@NoArgsConstructor
-@AllArgsConstructor
 public final class HandshakePacket implements ProxyPacket {
-    private String key = "";
+  private int version = ProxyProtocolInfo.PROTOCOL_VERSION;
+  private int capabilities = ProxyProtocolInfo.CAPABILITY_ENCRYPTION;
+  private byte[] clientNonce = new byte[0];
+  private byte[] proof = new byte[0];
 
-    @Override
-    public int pid() {
-        return ProxyProtocolInfo.HANDSHAKE_PACKET;
+  public HandshakePacket() {}
+
+  public HandshakePacket(int version, int capabilities, byte[] clientNonce, byte[] proof) {
+    this.version = version;
+    this.capabilities = capabilities;
+    this.clientNonce = clientNonce;
+    this.proof = proof;
+  }
+
+  @Override
+  public int pid() {
+    return ProxyProtocolInfo.HANDSHAKE_PACKET;
+  }
+
+  @Override
+  public ProxyPacket copy() {
+    return new HandshakePacket();
+  }
+
+  @Override
+  public void encodePayload(ByteBuf out) {
+    out.writeByte(this.version);
+    out.writeByte(this.capabilities);
+    out.writeBytes(this.clientNonce);
+    out.writeBytes(this.proof);
+  }
+
+  @Override
+  public void decodePayload(ByteBuf in) {
+    if (in.readableBytes() < 50) {
+      throw new IllegalArgumentException("Invalid Transport v2 handshake length");
     }
 
-    @Override
-    public void encodePayload(ByteBuf out) {
-        byte[] bytes = this.key.getBytes(StandardCharsets.UTF_8);
-        VarInts.writeUnsignedInt(out, bytes.length);
-        out.writeBytes(bytes);
-    }
+    this.version = in.readUnsignedByte();
+    this.capabilities = in.readUnsignedByte();
+    this.clientNonce = new byte[16];
+    this.proof = new byte[32];
+    in.readBytes(this.clientNonce);
+    in.readBytes(this.proof);
+  }
 
-    @Override
-    public void decodePayload(ByteBuf in) {
-        int length = VarInts.readUnsignedInt(in);
-        if (length < 0 || length > in.readableBytes()) {
-            throw new IllegalArgumentException("Invalid HandshakePacket key length: " + length);
-        }
-        byte[] bytes = new byte[length];
-        in.readBytes(bytes);
-        this.key = new String(bytes, StandardCharsets.UTF_8);
-    }
+  @Override
+  public boolean handle(
+      PacketHandlerInterface handler, ChannelHandlerContext context, List<Object> output
+
+  ) {
+    return handler.handleHandshake(this, context);
+  }
+
+  public int getVersion() {
+    return this.version;
+  }
+
+  public int getCapabilities() {
+    return this.capabilities;
+  }
+
+  public byte[] getClientNonce() {
+    return this.clientNonce;
+  }
+
+  public byte[] getProof() {
+    return this.proof;
+  }
 }

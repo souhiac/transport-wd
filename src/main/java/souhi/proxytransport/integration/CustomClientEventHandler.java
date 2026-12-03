@@ -8,43 +8,48 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 
 public class CustomClientEventHandler extends ChannelInboundHandlerAdapter {
-    public static final String NAME = "client-event-handler";
+  public static final String NAME = "client-event-handler";
 
-    private final ProxiedPlayer player;
-    private final ClientConnection connection;
+  private final ProxiedPlayer player;
+  private final ClientConnection connection;
 
-    public CustomClientEventHandler(ProxiedPlayer player, ClientConnection connection) {
-        this.player = player;
-        this.connection = connection;
+  public CustomClientEventHandler(ProxiedPlayer player, ClientConnection connection) {
+    this.player = player;
+    this.connection = connection;
+  }
+
+  @Override
+  public void channelInactive(ChannelHandlerContext ctx) {
+    this.player.onDownstreamDisconnected(this.connection);
+  }
+
+  @Override
+  public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
+    if (!ctx.channel().isActive()) {
+      return;
     }
 
-    @Override
-    public void channelInactive(ChannelHandlerContext ctx) {
-        this.player.onDownstreamDisconnected(this.connection);
+    String errorMsg =
+        cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+    this.player
+        .getLogger()
+        .warning(
+            "["
+                + this.connection.getSocketAddress()
+                + "|"
+                + this.player.getName()
+                + "] - exception caught",
+            cause);
+    this.connection.disconnect();
+
+    TranslationContainer msg =
+        new TranslationContainer(
+            "waterdog.downstream.down", this.connection.getServerInfo().getServerName(), errorMsg);
+    if (this.player.sendToFallback(
+        this.connection.getServerInfo(), ReconnectReason.EXCEPTION, errorMsg)) {
+      this.player.sendMessage(msg);
+    } else {
+      this.player.disconnect(msg);
     }
-
-    @Override
-    public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-        if (!ctx.channel().isActive()) {
-            return;
-        }
-
-        String errorMsg = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
-        this.player.getLogger().warning(
-                "[" + this.connection.getSocketAddress() + "|" + this.player.getName() + "] - exception caught",
-                cause
-        );
-        this.connection.disconnect();
-
-        TranslationContainer msg = new TranslationContainer(
-                "waterdog.downstream.down",
-                this.connection.getServerInfo().getServerName(),
-                errorMsg
-        );
-        if (this.player.sendToFallback(this.connection.getServerInfo(), ReconnectReason.EXCEPTION, errorMsg)) {
-            this.player.sendMessage(msg);
-        } else {
-            this.player.disconnect(msg);
-        }
-    }
+  }
 }

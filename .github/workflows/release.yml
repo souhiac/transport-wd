@@ -1,0 +1,87 @@
+name: Release Transport
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="$GITHUB_REF_NAME"
+            version="${tag#v}"
+            declared="$(sed -n 's/.*<version>\([^<]*\)<\/version>.*/\1/p' pom.xml | head -n 1)"
+            if [[ "$declared" != "$version" ]]; then
+              echo "Tag $tag does not match pom.xml version $declared" >&2
+              exit 1
+            fi
+            release=true
+          else
+            version="$(sed -n 's/.*<version>\([^<]*\)<\/version>.*/\1/p' pom.xml | head -n 1)"
+            tag="v${version}"
+            release=false
+            before="${{ github.event.before }}"
+            if [[ ! "$before" =~ ^0+$ ]] && git diff --name-only "$before" "$GITHUB_SHA" -- pom.xml | grep -Fqx 'pom.xml'; then
+              release=true
+            fi
+          fi
+
+          if [[ -z "$version" ]]; then
+            echo "Unable to resolve the project version" >&2
+            exit 1
+          fi
+
+          create_tag=false
+          if [[ "$release" == true ]] && ! git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null 2>&1; then
+            create_tag=true
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "create_tag=$create_tag" >> "$GITHUB_OUTPUT"
+
+      - name: Create release tag
+        if: steps.meta.outputs.release == 'true' && steps.meta.outputs.create_tag == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag "${{ steps.meta.outputs.tag }}" "$GITHUB_SHA"
+          git push origin "${{ steps.meta.outputs.tag }}"
+
+      - name: Set up Java 21
+        if: steps.meta.outputs.release == 'true' && github.ref_type == 'tag'
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      - name: Build and test
+        if: steps.meta.outputs.release == 'true' && github.ref_type == 'tag'
+        run: ./mvnw -B clean test package
+
+      - name: Publish GitHub release
+        if: steps.meta.outputs.release == 'true' && github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: target/Transport.jar

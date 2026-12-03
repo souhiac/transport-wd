@@ -1,4 +1,4 @@
-name: ProxyTransport
+name: Transport
 author: "Zwuiix-cmd, SenseiTarzan"
 version: "${project.version}"
 main: souhi.proxytransport.ProxyTransport

@@ -1,62 +1,82 @@
 package souhi.proxytransport.codec;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.CompositeByteBuf;
+import io.netty.buffer.ByteBufUtil;
+import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.CorruptedFrameException;
 import io.netty.handler.codec.MessageToMessageCodec;
-import org.cloudburstmc.protocol.common.util.VarInts;
-import souhi.proxytransport.protocol.*;
-
 import java.util.List;
+import souhi.proxytransport.protocol.*;
+import souhi.proxytransport.security.EncryptionContext;
 
 public final class ProxyPacketCodec extends MessageToMessageCodec<ByteBuf, ProxyPacket> {
-    public static final String NAME = "proxy-packet-codec";
+  public static final String NAME = "proxy-packet-codec";
+  private final EncryptionContext encryptionContext;
+  private final int maxFrameBytes;
 
-    @Override
-    protected void encode(ChannelHandlerContext ctx, ProxyPacket msg, List<Object> out) {
-        if (msg instanceof ForwardPacket forward) {
-            ByteBuf payload = forward.getPayload();
-            if (payload != null && payload.isReadable()) {
-                ByteBuf header = ctx.alloc().ioBuffer(1);
-                VarInts.writeUnsignedInt(header, ProxyProtocolInfo.FORWARD_PACKET);
+  public ProxyPacketCodec(EncryptionContext encryptionContext) {
+    this(encryptionContext, ProxyProtocolInfo.MAX_FRAME_LENGTH);
+  }
 
-                CompositeByteBuf composite = ctx.alloc().compositeDirectBuffer(2);
-                composite.addComponent(true, header);
-                composite.addComponent(true, payload.retainedSlice());
-                out.add(composite);
-                return;
-            }
-        }
+  public ProxyPacketCodec(EncryptionContext encryptionContext, int maxFrameBytes) {
+    this.encryptionContext = encryptionContext;
+    this.maxFrameBytes = maxFrameBytes;
+  }
 
-        ByteBuf buf = ctx.alloc().ioBuffer();
-        try {
-            msg.encode(buf);
-            out.add(buf.retain());
-        } finally {
-            buf.release();
-        }
+  @Override
+  protected void encode(ChannelHandlerContext ctx, ProxyPacket msg, List<Object> out) {
+    ByteBuf buf = ctx.alloc().ioBuffer();
+    try {
+      msg.encode(buf);
+
+      if (buf.readableBytes() > this.maxFrameBytes) {
+        throw new CorruptedFrameException("Transport frame exceeds configured limit");
+      }
+
+      if (this.encryptionContext.isEstablished()) {
+        out.add(Unpooled.wrappedBuffer(this.encryptionContext.encrypt(ByteBufUtil.getBytes(buf))));
+      } else {
+        out.add(buf.retain());
+      }
+    } finally {
+      buf.release();
+    }
+  }
+
+  @Override
+  protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {
+    if (!in.isReadable()) {
+      return;
     }
 
-    @Override
-    protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {
-        if (!in.isReadable()) {
-            return;
-        }
+    ByteBuf decoded = in;
 
-        int pid = VarInts.readUnsignedInt(in);
-        ProxyPacket packet = switch (pid) {
-            case ProxyProtocolInfo.LOGIN_PACKET -> new LoginPacket();
-            case ProxyProtocolInfo.DISCONNECT_PACKET -> new DisconnectPacket();
-            case ProxyProtocolInfo.FORWARD_PACKET -> new ForwardPacket();
-            case ProxyProtocolInfo.HANDSHAKE_PACKET -> new HandshakePacket();
-            case ProxyProtocolInfo.PING_PACKET -> new PingPacket();
-            case ProxyProtocolInfo.PONG_PACKET -> new PongPacket();
-            case ProxyProtocolInfo.LATENCY_PACKET -> new LatencyPacket();
-            default -> throw new CorruptedFrameException("Unknown ProxyPacket ID: " + pid);
-        };
-
-        packet.decodePayload(in);
-        out.add(packet);
+    if (this.encryptionContext.isEstablished()) {
+      decoded = Unpooled.wrappedBuffer(this.encryptionContext.decrypt(in));
     }
+
+    try {
+      ProxyPacket packet = PacketPool.getInstance().getPacket(decoded);
+
+      if (packet == null) {
+        throw new CorruptedFrameException("Unknown ProxyPacket ID");
+      }
+
+      packet.decode(decoded);
+
+      if (decoded.isReadable()
+          && !(packet instanceof ForwardPacket)
+          && !(packet instanceof DisconnectPacket)) {
+        throw new CorruptedFrameException(
+            "Trailing bytes after " + packet.getClass().getSimpleName());
+      }
+
+      out.add(packet);
+    } finally {
+      if (decoded != in) {
+        decoded.release();
+      }
+    }
+  }
 }
