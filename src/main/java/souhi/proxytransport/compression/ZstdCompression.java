@@ -1,10 +1,14 @@
 package souhi.proxytransport.compression;
 
+import com.github.luben.zstd.RecyclingBufferPool;
 import com.github.luben.zstd.Zstd;
+import com.github.luben.zstd.ZstdInputStreamNoFinalizer;
 import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufInputStream;
 import io.netty.buffer.CompositeByteBuf;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.util.ReferenceCountUtil;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import lombok.Getter;
 import lombok.Setter;
@@ -14,6 +18,10 @@ import org.cloudburstmc.protocol.bedrock.netty.codec.compression.BatchCompressio
 @Getter
 @Setter
 public final class ZstdCompression implements BatchCompression {
+  private static final int MAX_WINDOW_LOG = 21;
+  private static final int MAX_BATCH_BYTES = 1 << MAX_WINDOW_LOG;
+  private static final int READ_SIZE = 8192;
+
   private int level;
 
   public ZstdCompression() {
@@ -75,9 +83,31 @@ public final class ZstdCompression implements BatchCompression {
   }
 
   @Override
-  public ByteBuf decode(ChannelHandlerContext ctx, ByteBuf msg) {
-    throw new UnsupportedOperationException(
-        "Downstream Zstd decompression is not used (PMMP sends Zlib/None)");
+  public ByteBuf decode(ChannelHandlerContext ctx, ByteBuf msg) throws IOException {
+    // Dragonfly can omit the content size. Bound both the native window and the full batch.
+    ByteBuf output = ctx.alloc().heapBuffer(READ_SIZE, MAX_BATCH_BYTES);
+    try {
+      try (ZstdInputStreamNoFinalizer input =
+          new ZstdInputStreamNoFinalizer(
+              new ByteBufInputStream(msg.slice()), RecyclingBufferPool.INSTANCE)) {
+        input.setLongMax(MAX_WINDOW_LOG);
+        while (output.maxWritableBytes() > 0) {
+          int length = Math.min(READ_SIZE, output.maxWritableBytes());
+          if (output.writeBytes(input, length) < 0) {
+            break;
+          }
+        }
+        if (!output.isReadable()) {
+          throw new IOException("Empty Zstandard batch");
+        }
+        if (output.maxWritableBytes() == 0 && input.read() != -1) {
+          throw new IOException("Zstandard batch exceeds " + MAX_BATCH_BYTES + " bytes");
+        }
+      }
+      return output.retain();
+    } finally {
+      output.release();
+    }
   }
 
   @Override

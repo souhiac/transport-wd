@@ -80,15 +80,18 @@ sequenceDiagram
 ## Compression
 
 `ForwardPacket` carries the Bedrock batch's compression header and bytes.
-Zlib (`0x00`) and no compression (`0xff`) remain compatible with PocketMine;
-Zstandard (`0xfe`) is used only when `use-zstd` is enabled. Small or already
-compressed batches are passed through, avoiding a second compression pass.
+Use Zlib (`0x00`) or no compression (`0xff`) for the widest compatibility.
+Enable `use-zstd` only if all configured Transport backends can receive
+Zstandard (`0xfe`). The proxy also accepts Zstandard responses from Transport-DF
+when this option is enabled. The native window and decoded batch are limited
+to 2 MiB. The proxy discards the private compressed bytes after decoding
+and lets the client connection select its normal Bedrock compression.
 
 ## Configuration
 
 ```yaml
 secret-key: ""
-use-zstd: true
+use-zstd: false
 zstd-level: -1
 connect-timeout-ms: 5000
 connect-retries: 3

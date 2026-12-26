@@ -18,12 +18,9 @@ public final class ProxyTransportCompressionCodec extends ProxiedCompressionCode
 
   private final boolean preserveExistingPrefix;
   private final boolean useZstd;
-  private final ZstdCompression zstdCompression;
 
   public ProxyTransportCompressionCodec(
-      CompressionStrategy strategy, boolean prefixed, boolean useZstd, int zstdLevel
-
-  ) {
+      CompressionStrategy strategy, boolean prefixed, boolean useZstd, int zstdLevel) {
     this(strategy, prefixed, prefixed, useZstd, zstdLevel);
   }
 
@@ -32,13 +29,12 @@ public final class ProxyTransportCompressionCodec extends ProxiedCompressionCode
       boolean decodePrefixed,
       boolean preserveExistingPrefix,
       boolean useZstd,
-      int zstdLevel
-
-  ) {
-    super(strategy, decodePrefixed);
+      int zstdLevel) {
+    super(
+        new TransportStrategy(strategy, useZstd ? new ZstdCompression(zstdLevel) : null),
+        decodePrefixed);
     this.preserveExistingPrefix = preserveExistingPrefix;
     this.useZstd = useZstd;
-    this.zstdCompression = new ZstdCompression(zstdLevel);
   }
 
   @Override
@@ -48,7 +44,7 @@ public final class ProxyTransportCompressionCodec extends ProxiedCompressionCode
       throw new IllegalStateException("Batch was not encoded before");
     }
 
-    if (msg.getCompressed() != null && !msg.isModified() && isSupportedByPmmp(msg.getAlgorithm())) {
+    if (msg.getCompressed() != null && !msg.isModified() && canForward(msg.getAlgorithm())) {
       if (!this.preserveExistingPrefix) {
         CompositeByteBuf buf = ctx.alloc().compositeDirectBuffer(2);
         buf.addComponent(
@@ -63,14 +59,6 @@ public final class ProxyTransportCompressionCodec extends ProxiedCompressionCode
     }
 
     BatchCompression compression = this.getStrategy().getCompression(msg);
-
-    if (!PacketCompressionAlgorithm.NONE.equals(compression.getAlgorithm())) {
-      if (this.useZstd) {
-        compression = this.zstdCompression;
-      } else if (PacketCompressionAlgorithm.SNAPPY.equals(compression.getAlgorithm())) {
-        compression = ProxiedSessionInitializer.ZLIB_RAW_STRATEGY.getDefaultCompression();
-      }
-    }
 
     ByteBuf compressed = compression.encode(ctx, msg.getUncompressed());
     try {
@@ -87,7 +75,17 @@ public final class ProxyTransportCompressionCodec extends ProxiedCompressionCode
     out.add(msg.retain());
   }
 
-  private boolean isSupportedByPmmp(CompressionAlgorithm algorithm) {
+  @Override
+  protected void onDecompressed(ChannelHandlerContext ctx, BedrockBatchWrapper msg) {
+    super.onDecompressed(ctx, msg);
+    if (msg.getAlgorithm() == ProxyTransportAlgorithm.ZSTD) {
+      // Waterdog can forward an unmodified compressed buffer directly to the player.
+      // Drop the transport-only encoding so the client codec applies its own strategy.
+      msg.setCompressed(null);
+    }
+  }
+
+  private boolean canForward(CompressionAlgorithm algorithm) {
     if (algorithm == null) {
       return false;
     }
@@ -116,5 +114,39 @@ public final class ProxyTransportCompressionCodec extends ProxiedCompressionCode
     }
 
     return super.getCompressionAlgorithm0(header);
+  }
+
+  private record TransportStrategy(CompressionStrategy bedrock, ZstdCompression zstd)
+      implements CompressionStrategy {
+    @Override
+    public BatchCompression getCompression(BedrockBatchWrapper batch) {
+      BatchCompression selected = this.bedrock.getCompression(batch);
+      if (selected.getAlgorithm() == PacketCompressionAlgorithm.NONE) {
+        return selected;
+      }
+      if (this.zstd != null) {
+        return this.zstd;
+      }
+      if (selected.getAlgorithm() == PacketCompressionAlgorithm.SNAPPY) {
+        return ProxiedSessionInitializer.ZLIB_RAW_STRATEGY.getDefaultCompression();
+      }
+      return selected;
+    }
+
+    @Override
+    public BatchCompression getCompression(CompressionAlgorithm algorithm) {
+      if (algorithm != ProxyTransportAlgorithm.ZSTD) {
+        return this.bedrock.getCompression(algorithm);
+      }
+      if (this.zstd == null) {
+        throw new IllegalArgumentException("Zstandard is disabled for this Transport connection");
+      }
+      return this.zstd;
+    }
+
+    @Override
+    public BatchCompression getDefaultCompression() {
+      return this.bedrock.getDefaultCompression();
+    }
   }
 }
