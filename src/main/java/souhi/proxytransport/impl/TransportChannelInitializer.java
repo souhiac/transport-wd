@@ -16,6 +16,7 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelInitializer;
+import io.netty.channel.ChannelPipeline;
 import io.netty.handler.codec.LengthFieldBasedFrameDecoder;
 import io.netty.handler.codec.LengthFieldPrepender;
 import io.netty.util.concurrent.Promise;
@@ -105,13 +106,9 @@ public class TransportChannelInitializer extends ChannelInitializer<Channel> {
                 true, // The existing compressed buffer already contains the PMMP compression
                       // prefix.
                 this.config.isUseZstd(),
-                this.config.getZstdLevel()))
-        // Remove the proxy-side Bedrock bootstrap packets before the batch is compressed and
-        // wrapped in
-        // ForwardPacket. TransportLoginPacketFilter owns the session bootstrap on the PM side.
-        .addLast("transport-login-filter", new TransportLoginPacketFilter())
-        .addLast(BedrockBatchDecoder.NAME, BATCH_DECODER)
-        .addLast(BedrockBatchEncoder.NAME, new BedrockBatchEncoder())
+                this.config.getZstdLevel()));
+    installBatchHandlers(channel.pipeline());
+    channel.pipeline()
         .addLast(BedrockPacketCodec.NAME, getPacketCodec(rakVersion))
         .addLast(ClientPacketQueue.NAME, new ClientPacketQueue());
 
@@ -127,6 +124,14 @@ public class TransportChannelInitializer extends ChannelInitializer<Channel> {
         .addLast(
             CustomClientEventHandler.NAME, new CustomClientEventHandler(this.player, connection))
         .addLast(new ChannelActiveHandler(connection, this.promise));
+  }
+
+  static void installBatchHandlers(ChannelPipeline pipeline) {
+    // Outbound handlers run in reverse. Filter before Waterdog concatenates the packet buffers.
+    pipeline
+        .addLast(BedrockBatchDecoder.NAME, BATCH_DECODER)
+        .addLast(BedrockBatchEncoder.NAME, new BedrockBatchEncoder())
+        .addLast("transport-login-filter", new TransportLoginPacketFilter());
   }
 
   protected TransportClientConnection createConnection(Channel channel) {

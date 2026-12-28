@@ -6,8 +6,6 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
 import io.netty.util.AttributeKey;
 import io.netty.util.ReferenceCountUtil;
-import java.util.ArrayList;
-import java.util.List;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockBatchWrapper;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
@@ -89,36 +87,25 @@ public final class TransportLoginPacketFilter extends ChannelDuplexHandler {
   }
 
   private static boolean filterBatch(BedrockBatchWrapper batch) {
-    List<BedrockPacketWrapper> packets = batch.getPackets();
-
-    if (packets == null || packets.isEmpty()) {
+    if (!batch.getPackets().removeIf(TransportLoginPacketFilter::dropBootstrapPacket)) {
       return false;
     }
 
-    List<BedrockPacketWrapper> kept = new ArrayList<>(packets.size());
-    boolean changed = false;
-
-    for (BedrockPacketWrapper packet : packets) {
-      if (isSkippedPacket(packet)) {
-        ReferenceCountUtil.release(packet);
-        changed = true;
-      } else {
-        kept.add(packet);
-      }
-    }
-
-    if (!changed) {
-      return false;
-    }
-
-    batch.setPackets(kept);
     batch.modify();
 
-    if (kept.isEmpty()) {
-      ReferenceCountUtil.release(batch);
+    if (batch.getPackets().isEmpty()) {
+      batch.release();
       return true;
     }
 
     return false;
+  }
+
+  private static boolean dropBootstrapPacket(BedrockPacketWrapper wrapper) {
+    if (!isSkippedPacket(wrapper.getPacket())) {
+      return false;
+    }
+    wrapper.release();
+    return true;
   }
 }

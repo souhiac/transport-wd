@@ -18,9 +18,33 @@ protocol drift and resource handling rather than a thread-per-player design.
 * Decrypted temporary `ByteBuf` instances were released only on the success
   path. Decoding now releases them in `finally`, including malformed-input
   failures.
-* The pipeline remains ordered as frame decoder/encoder, Transport packet and
-  frame processing, compression, Bedrock batch codecs, and the connection
-  handler. No blocking work or player-specific thread was introduced.
+* Outbound handlers execute in reverse pipeline order. The login filter now
+  removes bootstrap packets before the batch encoder concatenates packet
+  buffers. Previously the packet list could exclude a bootstrap packet while
+  the encoded bytes still included it. Ordinary gameplay batches keep their
+  existing packet list and encoded data.
+
+## Outbound frame allocations
+
+The sender encodes into pooled heap storage, passes its readable range to the
+cipher and writes the result directly into the final frame after the header.
+The receive path reads each packet identifier once. Transport v2 keeps its
+original wire format. A regression vector checks compatibility with 1.0.3.
+
+Median allocated bytes per outbound frame across four alternating runs per
+revision on Corretto 21, with a fixed 512 MiB heap and six processors visible
+to the JVM. The [workload](../README.md#measure-outbound-transport-frames)
+uses 150 embedded channels and a direct input buffer with a nonzero reader index.
+
+| Payload | Frames per run | 1.0.3 (`eb0d547`) | Updated encoder | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| 128 bytes | 90,000 | 6,592 B | 6,161 B | 6.5% |
+| 4 KiB | 90,000 | 18,239 B | 9,911 B | 45.7% |
+| 32 KiB | 24,000 | 104,254 B | 38,583 B | 63.0% |
+
+These are temporary Java allocations measured on the calling thread. They
+exclude native memory. End-to-end latency and the capacity of a running proxy
+require separate measurements under live load.
 
 ## PocketMine comparison
 
@@ -34,4 +58,4 @@ is the Java event loop equivalent of the PHP transport thread.
 
 `./mvnw.cmd -q test` and `./mvnw.cmd -q clean package` pass. A live proxy to
 PocketMine integration run remains necessary to validate the host WaterdogPE
-runtime and optional Zstandard path. No commit or push was performed.
+runtime and optional Zstandard path.

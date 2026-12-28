@@ -10,16 +10,12 @@ import org.cloudburstmc.protocol.common.util.VarInts;
  * copy is returned for every decode.
  */
 public final class PacketPool {
-  private static PacketPool instance;
+  private static final PacketPool INSTANCE = new PacketPool();
 
   private final ProxyPacket[] pool = new ProxyPacket[256];
 
   public static PacketPool getInstance() {
-    if (instance == null) {
-      instance = new PacketPool();
-    }
-
-    return instance;
+    return INSTANCE;
   }
 
   public PacketPool() {

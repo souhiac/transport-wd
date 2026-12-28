@@ -1,13 +1,17 @@
 package souhi.proxytransport.codec;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.CorruptedFrameException;
 import io.netty.handler.codec.MessageToMessageCodec;
 import java.util.List;
-import souhi.proxytransport.protocol.*;
+import org.cloudburstmc.protocol.common.util.VarInts;
+import souhi.proxytransport.protocol.DisconnectPacket;
+import souhi.proxytransport.protocol.ForwardPacket;
+import souhi.proxytransport.protocol.PacketPool;
+import souhi.proxytransport.protocol.ProxyPacket;
+import souhi.proxytransport.protocol.ProxyProtocolInfo;
 import souhi.proxytransport.security.EncryptionContext;
 
 public final class ProxyPacketCodec extends MessageToMessageCodec<ByteBuf, ProxyPacket> {
@@ -26,7 +30,9 @@ public final class ProxyPacketCodec extends MessageToMessageCodec<ByteBuf, Proxy
 
   @Override
   protected void encode(ChannelHandlerContext ctx, ProxyPacket msg, List<Object> out) {
-    ByteBuf buf = ctx.alloc().ioBuffer();
+    boolean encrypted = this.encryptionContext.isEstablished();
+    // Encode into pooled heap storage so JCE can consume the readable range directly.
+    ByteBuf buf = encrypted ? ctx.alloc().heapBuffer() : ctx.alloc().ioBuffer();
     try {
       msg.encode(buf);
 
@@ -34,8 +40,10 @@ public final class ProxyPacketCodec extends MessageToMessageCodec<ByteBuf, Proxy
         throw new CorruptedFrameException("Transport frame exceeds configured limit");
       }
 
-      if (this.encryptionContext.isEstablished()) {
-        out.add(Unpooled.wrappedBuffer(this.encryptionContext.encrypt(ByteBufUtil.getBytes(buf))));
+      if (encrypted) {
+        int offset = buf.arrayOffset() + buf.readerIndex();
+        byte[] frame = this.encryptionContext.encrypt(buf.array(), offset, buf.readableBytes());
+        out.add(Unpooled.wrappedBuffer(frame));
       } else {
         out.add(buf.retain());
       }
@@ -57,13 +65,14 @@ public final class ProxyPacketCodec extends MessageToMessageCodec<ByteBuf, Proxy
     }
 
     try {
-      ProxyPacket packet = PacketPool.getInstance().getPacket(decoded);
+      int id = VarInts.readUnsignedInt(decoded);
+      ProxyPacket packet = PacketPool.getInstance().getPacketById(id);
 
       if (packet == null) {
         throw new CorruptedFrameException("Unknown ProxyPacket ID");
       }
 
-      packet.decode(decoded);
+      packet.decodePayload(decoded);
 
       if (decoded.isReadable()
           && !(packet instanceof ForwardPacket)

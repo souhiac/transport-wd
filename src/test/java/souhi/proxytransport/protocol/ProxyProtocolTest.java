@@ -5,10 +5,13 @@ import static org.junit.jupiter.api.Assertions.*;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.DecoderException;
+import io.netty.handler.codec.EncoderException;
 import io.netty.handler.codec.LengthFieldBasedFrameDecoder;
 import io.netty.handler.codec.LengthFieldPrepender;
 import java.net.InetSocketAddress;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -20,6 +23,77 @@ import souhi.proxytransport.security.TransportCipher;
 import souhi.proxytransport.security.TransportHandshake;
 
 class ProxyProtocolTest {
+
+  @Test
+  void preservesTransport103FrameBytes() {
+    // Regression vector produced by the 1.0.3 encoder with a fixed test key.
+    byte[] expected = HexFormat.of().parseHex("7e00010203040506070808721c7326a572196adbf08142fbe2c987e23464");
+    var cipher = new TransportCipher(new byte[32], EncryptionContext.CLIENT_TO_SERVER);
+    assertArrayEquals(expected, cipher.encrypt(new byte[] {3, -1, 1, 9}, 0x0102030405060708L));
+  }
+
+  @Test
+  void encryptsOnlyTheReadableRangeAndRetainsNoForwardBuffers() {
+    var handshake = new TransportHandshake("codec-test");
+    var context = new EncryptionContext(handshake);
+    HandshakePacket request = context.createClientHandshake();
+    HandshakeResponsePacket response = handshake.createServerResponse(request);
+    context.acceptServerResponse(response);
+    var keys = handshake.deriveSessionKeys(request, response);
+    var receiver = new TransportCipher(keys.clientToServer(), EncryptionContext.CLIENT_TO_SERVER);
+    EmbeddedChannel channel = new EmbeddedChannel(new ProxyPacketCodec(context, 4097));
+    try {
+      long sequence = 0;
+      for (int length : new int[] {4096, 2, 128, 4096}) {
+        ByteBuf data = Unpooled.directBuffer(length + 4).writeInt(123).writeZero(length).skipBytes(4);
+        data.setByte(data.writerIndex() - 1, 42);
+        assertTrue(channel.writeOutbound(new ForwardPacket(data)));
+        assertEquals(0, data.refCnt());
+        ByteBuf frame = channel.readOutbound();
+        try {
+          byte[] expected = new byte[length + 1];
+          expected[0] = ProxyProtocolInfo.FORWARD_PACKET;
+          expected[length] = 42;
+          assertArrayEquals(expected, receiver.decrypt(frame, sequence++));
+        } finally {
+          frame.release();
+        }
+      }
+      ByteBuf oversized = Unpooled.buffer(4097).writeZero(4097);
+      assertThrows(EncoderException.class, () -> channel.writeOutbound(new ForwardPacket(oversized)));
+      assertEquals(0, oversized.refCnt());
+      assertNull(channel.readOutbound());
+    } finally {
+      channel.finishAndReleaseAll();
+    }
+  }
+
+  @Test
+  void readsPacketIdOnceAndPreservesForwardSliceOwnership() {
+    var context = new EncryptionContext(new TransportHandshake("codec-test"));
+    EmbeddedChannel channel = new EmbeddedChannel(new ProxyPacketCodec(context));
+    try {
+      ByteBuf data = Unpooled.buffer().writeInt(7).writeByte(ProxyProtocolInfo.FORWARD_PACKET)
+          .writeShort(42).skipBytes(4);
+      assertTrue(channel.writeInbound(data));
+      ForwardPacket packet = channel.readInbound();
+      try {
+        assertEquals(2, packet.getPayload().readableBytes());
+        assertEquals(42, packet.getPayload().readShort());
+      } finally {
+        packet.release();
+      }
+      assertEquals(0, data.refCnt());
+      assertThrows(DecoderException.class, () -> channel.writeInbound(Unpooled.buffer().writeByte(127)));
+      ByteBuf trailing = Unpooled.buffer();
+      new LatencyPacket(42).encode(trailing);
+      trailing.writeByte(0);
+      assertThrows(DecoderException.class, () -> channel.writeInbound(trailing));
+      assertEquals(0, trailing.refCnt());
+    } finally {
+      channel.finishAndReleaseAll();
+    }
+  }
 
   @Test
   void packetPoolCreatesFreshInstancesForKnownIds() {

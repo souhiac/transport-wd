@@ -37,8 +37,12 @@ public final class EncryptionContext {
   }
 
   public byte[] encrypt(byte[] payload) {
+    return this.encrypt(payload, 0, payload.length);
+  }
+
+  public byte[] encrypt(byte[] payload, int offset, int length) {
     this.requireEstablished();
-    return this.sendCipher.encrypt(payload, this.sendSequence++);
+    return this.sendCipher.encrypt(payload, offset, length, this.sendSequence++);
   }
 
   public byte[] decrypt(ByteBuf frame) {

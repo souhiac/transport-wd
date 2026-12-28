@@ -114,6 +114,20 @@ server with `type: tcp`.
 
 The shaded plugin is written to `target/Transport.jar`.
 
+### Measure outbound Transport frames
+
+Run the optional workload on JDK 21 from the repository root.
+
+```powershell
+.\mvnw.cmd "-Dtest=TransportLoad" "-DargLine=-Xms512m -Xmx512m -XX:ActiveProcessorCount=6" test
+```
+
+Each round encodes one forward packet on each of 150 established embedded
+channels on one thread. The workload checks frame size and buffer ownership.
+It reports thread allocations per frame and elapsed time per round after
+warm-up. It excludes compression, sockets, the anticheat and game servers.
+See the [measurement notes](docs/ARCHITECTURE_AUDIT.md#outbound-frame-allocations).
+
 ## Releases
 
 The `Transport.jar` artifact is built and attached automatically when a `v*` tag is pushed.
