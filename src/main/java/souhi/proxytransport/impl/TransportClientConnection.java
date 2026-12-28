@@ -36,6 +36,7 @@ public class TransportClientConnection extends BedrockClientConnection {
 
   private final Channel channel;
   private final TransportConfig config;
+  private final BlockClickFilter blockClicks = new BlockClickFilter(System::nanoTime);
 
   private final AtomicBoolean activeChannelLock = new AtomicBoolean(false);
   private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -111,7 +112,7 @@ public class TransportClientConnection extends BedrockClientConnection {
                 "{} sent too many packets ({}/s), disconnecting.",
                 this.getPlayer().getName(),
                 current);
-        this.getPlayer().getConnection().disconnect("§cToo many packets!");
+        this.getPlayer().getConnection().disconnect("Too many packets!");
       }
 
       return false;
@@ -122,21 +123,21 @@ public class TransportClientConnection extends BedrockClientConnection {
 
   @Override
   public void sendPacket(BedrockPacket packet) {
-    if (this.checkRateLimit(1)) {
+    if (!this.blockClicks.isDuplicate(packet) && this.checkRateLimit(1)) {
       super.sendPacket(packet);
     }
   }
 
   @Override
   public void sendPacketImmediately(BedrockPacket packet) {
-    if (this.checkRateLimit(1)) {
+    if (!this.blockClicks.isDuplicate(packet) && this.checkRateLimit(1)) {
       super.sendPacketImmediately(packet);
     }
   }
 
   @Override
   public void sendPacket(BedrockBatchWrapper wrapper) {
-    if (this.checkRateLimit(wrapper.getPackets().size())) {
+    if (!this.blockClicks.filter(wrapper) && this.checkRateLimit(wrapper.getPackets().size())) {
       super.sendPacket(wrapper);
       return;
     }
