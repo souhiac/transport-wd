@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$version = '2.0.4-souhi.3'
-$sha256 = '1386314dafc24e6e27900d13721e5212d25977ea71ac4e31c1d32fc316bab774'
+$version = '2.0.4-souhi.4'
+$sha256 = '5f5c29db3db8d01bf3930b6a21245b79f64623428b84e8178d6a443001a5dcde'
 $root = Split-Path -Parent $PSScriptRoot
 $wrapper = Join-Path $root 'mvnw'
 if ($env:OS -eq 'Windows_NT') {

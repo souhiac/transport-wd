@@ -108,7 +108,7 @@ server with `type: tcp`.
 ## Build and tests
 
 Run the same build as CI and release jobs with PowerShell. It verifies the
-[Souhi WaterdogPE release](https://github.com/souhiac/WaterdogPE/releases/tag/v2.0.4-souhi.3)
+[Souhi WaterdogPE release](https://github.com/souhiac/WaterdogPE/releases/tag/v2.0.4-souhi.4)
 against its pinned SHA-256, installs it in the local Maven repository and
 selects it as the provided host during compilation and tests.
 
@@ -116,9 +116,9 @@ selects it as the provided host during compilation and tests.
 .\scripts\build.ps1
 ```
 
-The shaded plugin is written to `target/Transport.jar`. Plain Maven builds retain
-the upstream compatibility target. After the first verified build you can select
-the fork offline with `./mvnw -o -Dwaterdog.version=2.0.4-souhi.3 test`.
+The shaded plugin is written to `target/Transport.jar`. Transport 1.0.4 uses the player's Waterdog catalogue for the
+packet-limit disconnect message and requires WaterdogPE 2.0.4-souhi.4 or a compatible later fork build.
+After the first verified build you can run `./mvnw -o test` with the installed host artifact.
 
 ### Measure outbound Transport frames
 

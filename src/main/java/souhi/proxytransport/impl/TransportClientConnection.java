@@ -112,7 +112,8 @@ public class TransportClientConnection extends BedrockClientConnection {
                 "{} sent too many packets ({}/s), disconnecting.",
                 this.getPlayer().getName(),
                 current);
-        this.getPlayer().getConnection().disconnect("Too many packets!");
+        String reason = this.getPlayer().getPlayerLanguage().builtin("waterdog.transport.limit");
+        this.getPlayer().getConnection().disconnect(reason);
       }
 
       return false;
