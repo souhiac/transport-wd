@@ -76,7 +76,8 @@ jobs:
 
       - name: Build and test
         if: steps.meta.outputs.release == 'true' && github.ref_type == 'tag'
-        run: ./mvnw -B clean test package
+        shell: pwsh
+        run: ./scripts/build.ps1
 
       - name: Publish GitHub release
         if: steps.meta.outputs.release == 'true' && github.ref_type == 'tag'

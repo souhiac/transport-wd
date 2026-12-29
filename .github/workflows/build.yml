@@ -22,7 +22,8 @@ jobs:
           cache: 'maven'
 
       - name: Build & Test
-        run: ./mvnw -B clean test package
+        shell: pwsh
+        run: ./scripts/build.ps1
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
