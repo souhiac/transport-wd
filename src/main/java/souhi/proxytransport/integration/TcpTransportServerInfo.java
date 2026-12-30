@@ -55,7 +55,9 @@ public class TcpTransportServerInfo extends ServerInfo {
 
   @Override
   public Future<ClientConnection> createConnection(ProxiedPlayer proxiedPlayer) {
-    EventLoop eventLoop = proxiedPlayer.getProxy().getWorkerEventLoopGroup().next();
+    // The channel must share this loop: Waterdog installs its handlers when the promise completes,
+    // and that has to happen before the backend's handshake reply is read.
+    EventLoop eventLoop = DOWNSTREAM_LOOP_GROUP.next();
     Promise<ClientConnection> promise = eventLoop.newPromise();
 
     ProxyTransport plugin = ProxyTransport.getInstance();
@@ -76,12 +78,12 @@ public class TcpTransportServerInfo extends ServerInfo {
       ProxiedPlayer proxiedPlayer,
       Promise<ClientConnection> promise,
       TransportConfig config,
-      EventLoop retryEventLoop,
+      EventLoop eventLoop,
       int attempt
 
   ) {
     new Bootstrap()
-        .group(DOWNSTREAM_LOOP_GROUP)
+        .group(eventLoop)
         .channel(getProperSocketChannel())
         .option(ChannelOption.TCP_NODELAY, config.isTcpNoDelay())
         .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, config.getConnectTimeoutMs())
@@ -102,10 +104,10 @@ public class TcpTransportServerInfo extends ServerInfo {
                 return;
               }
 
-              retryEventLoop.schedule(
+              eventLoop.schedule(
                   () -> {
                     if (!promise.isDone()) {
-                      connect(proxiedPlayer, promise, config, retryEventLoop, attempt + 1);
+                      connect(proxiedPlayer, promise, config, eventLoop, attempt + 1);
                     }
                   },
                   config.getConnectRetryDelayMs(),
